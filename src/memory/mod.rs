@@ -41,4 +41,6 @@ pub fn clear_cache() -> Result<()> {
 }
 
 mod allocation;
+mod sparse;
 pub use allocation::Allocation;
+pub use sparse::SparseBuffer;
