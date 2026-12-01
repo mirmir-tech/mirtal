@@ -36,6 +36,7 @@ pub mod ffi {
         fn sparse_buffer_mapped_bytes(buffer: &SparseBuffer) -> usize;
         fn sparse_buffer_heap_bytes(buffer: &SparseBuffer) -> usize;
         fn sparse_buffer_tiles(buffer: &SparseBuffer) -> usize;
+        fn sparse_heap_memory() -> usize;
     }
 }
 

@@ -67,6 +67,9 @@ std::size_t sparse_buffer_mapped_bytes(const SparseBuffer& buffer) noexcept;
 // Bytes of heaps the buffer holds, mapped or free.
 std::size_t sparse_buffer_heap_bytes(const SparseBuffer& buffer) noexcept;
 
+// Bytes of placement heaps every sparse buffer in the process holds.
+std::size_t sparse_heap_memory() noexcept;
+
 // The buffer's length in tiles.
 std::size_t sparse_buffer_tiles(const SparseBuffer& buffer) noexcept;
 

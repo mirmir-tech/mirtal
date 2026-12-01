@@ -5,7 +5,8 @@ use crate::Result;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// A snapshot of MLX allocator statistics, in bytes.
 pub struct MemoryStats {
-    /// Bytes currently held by live arrays.
+    /// Bytes currently held by live arrays, including the heaps mapped into
+    /// placement sparse buffers.
     pub active: usize,
     /// Bytes retained in the allocator cache.
     pub cached: usize,
@@ -20,7 +21,7 @@ pub struct MemoryStats {
 /// Reads a consistent snapshot of the process-wide MLX allocator counters.
 pub fn stats() -> Result<MemoryStats> {
     Ok(MemoryStats {
-        active: mirtal_sys::ffi::active_memory()?,
+        active: mirtal_sys::ffi::active_memory()? + mirtal_sys::sparse::ffi::sparse_heap_memory(),
         cached: mirtal_sys::ffi::cache_memory()?,
         peak: mirtal_sys::ffi::peak_memory()?,
         limit: mirtal_sys::ffi::memory_limit()?,

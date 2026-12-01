@@ -6,6 +6,7 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -18,6 +19,9 @@ namespace {
 constexpr MTLSparsePageSize kPageSize = MTLSparsePageSize64;
 constexpr std::int64_t kUnmapped = -1;
 constexpr std::uint64_t kWaitMilliseconds = 60'000;
+
+// Bytes of placement heaps every sparse buffer in the process holds.
+std::atomic<std::size_t> heap_memory{0};
 
 id<MTLDevice> device() {
   static id<MTLDevice> value = MTLCreateSystemDefaultDevice();
@@ -51,6 +55,12 @@ struct SparseState {
   std::uint64_t committed = 0;
   std::size_t mapped = 0;
 
+  ~SparseState() {
+    for (const auto& heap : heaps) {
+      if (heap.heap != nil) heap_memory -= heap.tiles * tile_bytes;
+    }
+  }
+
   // A free heap tile, adding a heap when every one is full.
   std::pair<std::uint32_t, std::uint32_t> take() {
     for (std::size_t index = 0; index < heaps.size(); ++index) {
@@ -69,6 +79,7 @@ struct SparseState {
     descriptor.maxCompatiblePlacementSparsePageSize = kPageSize;
     id<MTLHeap> heap = [device() newHeapWithDescriptor:descriptor];
     if (heap == nil) throw std::runtime_error("Metal could not allocate a placement heap");
+    heap_memory += heap_tiles * tile_bytes;
     SparseHeap entry{heap, {}, heap_tiles};
     entry.free.reserve(heap_tiles);
     for (std::size_t tile = heap_tiles; tile > 1; --tile) {
@@ -266,7 +277,10 @@ void sparse_buffer_release(
   for (auto entry : freed) {
     auto& heap = state.heaps[static_cast<std::size_t>(entry >> 32)];
     heap.free.push_back(static_cast<std::uint32_t>(entry & 0xffffffff));
-    if (heap.free.size() == heap.tiles) heap = SparseHeap{nil, {}, 0};
+    if (heap.free.size() == heap.tiles) {
+      heap_memory -= heap.tiles * state.tile_bytes;
+      heap = SparseHeap{nil, {}, 0};
+    }
   }
 }
 
@@ -301,6 +315,10 @@ std::size_t sparse_buffer_heap_bytes(const SparseBuffer& buffer) noexcept {
   std::size_t tiles = 0;
   for (const auto& heap : buffer.state->heaps) tiles += heap.heap == nil ? 0 : heap.tiles;
   return tiles * buffer.state->tile_bytes;
+}
+
+std::size_t sparse_heap_memory() noexcept {
+  return heap_memory.load();
 }
 
 std::size_t sparse_buffer_tiles(const SparseBuffer& buffer) noexcept {

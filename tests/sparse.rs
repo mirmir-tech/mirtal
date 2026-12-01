@@ -23,6 +23,7 @@ fn maps_writes_and_releases_tiles_of_a_sparse_buffer() -> Result<()> {
     buffer.commit(std::slice::from_ref(&tiles))?;
     assert_eq!(buffer.mapped_bytes(), 2 * buffer.tile_bytes());
     assert_eq!(buffer.heap_bytes(), 16 << 20);
+    assert!(mirtal::memory::stats()?.active >= 16 << 20);
     assert!(buffer.mapped(100)? && !buffer.mapped(102)?);
 
     let elements = buffer.tiles() * per_tile;
