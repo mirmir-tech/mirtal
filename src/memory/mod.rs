@@ -12,7 +12,8 @@ pub struct MemoryStats {
     pub cached: usize,
     /// Peak active allocation in bytes.
     pub peak: usize,
-    /// Current process memory limit in bytes.
+    /// Current process memory limit in bytes, including the heaps mapped into
+    /// placement sparse buffers (MLX's own limit excludes them).
     pub limit: usize,
     /// Platform-recommended working-set limit in bytes.
     pub recommended: usize,
@@ -24,7 +25,7 @@ pub fn stats() -> Result<MemoryStats> {
         active: mirtal_sys::ffi::active_memory()? + mirtal_sys::sparse::ffi::sparse_heap_memory(),
         cached: mirtal_sys::ffi::cache_memory()?,
         peak: mirtal_sys::ffi::peak_memory()?,
-        limit: mirtal_sys::ffi::memory_limit()?,
+        limit: mirtal_sys::ffi::memory_limit()? + mirtal_sys::sparse::ffi::sparse_heap_memory(),
         recommended: mirtal_sys::ffi::recommended_memory()?,
     })
 }

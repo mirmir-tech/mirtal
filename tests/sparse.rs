@@ -17,7 +17,12 @@ fn maps_writes_and_releases_tiles_of_a_sparse_buffer() -> Result<()> {
     }
     let stream = Device::gpu(0).new_stream()?;
     let active = mirtal::memory::stats()?.active;
-    let mut buffer = SparseBuffer::new(1 << 30)?;
+    let bytes = std::env::var("X_SPARSE_GIB")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        << 30;
+    let mut buffer = SparseBuffer::new(bytes)?;
     assert_eq!(buffer.mapped_bytes(), 0);
     let per_tile = buffer.tile_bytes() / size_of::<f32>();
     let tiles = 100..102;
