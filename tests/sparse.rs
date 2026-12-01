@@ -16,14 +16,14 @@ fn maps_writes_and_releases_tiles_of_a_sparse_buffer() -> Result<()> {
         return Ok(());
     }
     let stream = Device::gpu(0).new_stream()?;
-    let mut buffer = SparseBuffer::new(1 << 30, 16 << 20)?;
-    assert_eq!((buffer.mapped_bytes(), buffer.heap_bytes()), (0, 0));
+    let active = mirtal::memory::stats()?.active;
+    let mut buffer = SparseBuffer::new(1 << 30)?;
+    assert_eq!(buffer.mapped_bytes(), 0);
     let per_tile = buffer.tile_bytes() / size_of::<f32>();
     let tiles = 100..102;
     buffer.commit(std::slice::from_ref(&tiles))?;
     assert_eq!(buffer.mapped_bytes(), 2 * buffer.tile_bytes());
-    assert_eq!(buffer.heap_bytes(), 16 << 20);
-    assert!(mirtal::memory::stats()?.active >= 16 << 20);
+    assert!(mirtal::memory::stats()?.active >= active + 2 * buffer.tile_bytes());
     assert!(buffer.mapped(100)? && !buffer.mapped(102)?);
 
     let elements = buffer.tiles() * per_tile;
@@ -46,10 +46,11 @@ fn maps_writes_and_releases_tiles_of_a_sparse_buffer() -> Result<()> {
     assert_eq!(stream.read::<f32>(&written)?, values);
     let reread = stream.graph().slice(&whole, &[start + 7], &[start + 9])?;
     assert_eq!(stream.read::<f32>(&reread)?, vec![3.5, 4.0]);
-    drop((written, reread, target, whole));
+    drop((written, reread, target, whole, source));
     stream.synchronize()?;
 
     buffer.release(std::slice::from_ref(&tiles))?;
-    assert_eq!((buffer.mapped_bytes(), buffer.heap_bytes()), (0, 0));
+    assert_eq!(buffer.mapped_bytes(), 0);
+    assert!(mirtal::memory::stats()?.active <= active);
     Ok(())
 }

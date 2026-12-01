@@ -8,7 +8,8 @@ use mirtal_sys::sparse::ffi;
 
 use crate::{Array, DType, Result, Stream};
 
-/// A placement sparse buffer with the heaps its mapped tiles come from.
+/// A placement sparse buffer. Its mapped tiles come from placement heaps the
+/// process shares; their bytes count as active memory in [`super::stats`].
 pub struct SparseBuffer {
     raw: cxx::UniquePtr<ffi::SparseBuffer>,
     tile_bytes: usize,
@@ -32,11 +33,10 @@ impl SparseBuffer {
         ffi::sparse_buffers_supported()
     }
 
-    /// Reserves `bytes` of address space, rounded up to whole tiles, mapping
-    /// memory from heaps of `heap_bytes` each.
-    pub fn new(bytes: usize, heap_bytes: usize) -> Result<Self> {
+    /// Reserves `bytes` of address space, rounded up to whole tiles.
+    pub fn new(bytes: usize) -> Result<Self> {
         Ok(Self {
-            raw: ffi::new_sparse_buffer(bytes, heap_bytes)?,
+            raw: ffi::new_sparse_buffer(bytes)?,
             tile_bytes: ffi::sparse_tile_bytes()?,
         })
     }
@@ -93,12 +93,6 @@ impl SparseBuffer {
     #[must_use]
     pub fn mapped_bytes(&self) -> usize {
         self.raw.as_ref().map_or(0, ffi::sparse_buffer_mapped_bytes)
-    }
-
-    /// Bytes of heaps held, mapped or free.
-    #[must_use]
-    pub fn heap_bytes(&self) -> usize {
-        self.raw.as_ref().map_or(0, ffi::sparse_buffer_heap_bytes)
     }
 
     fn native(&self) -> Result<&ffi::SparseBuffer> {

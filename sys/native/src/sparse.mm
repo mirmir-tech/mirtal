@@ -35,64 +35,109 @@ std::size_t round_up(std::size_t value, std::size_t step) {
 
 }  // namespace
 
-// One placement heap and the heap tiles not mapped anywhere.
+namespace {
+
+// Bytes of each placement heap the shared pool allocates.
+constexpr std::size_t kHeapBytes = 64 << 20;
+
+// One placement heap and its tiles not mapped anywhere.
 struct SparseHeap {
   id<MTLHeap> heap;
   std::vector<std::uint32_t> free;
   std::size_t tiles;
 };
 
-struct SparseState {
-  id<MTLBuffer> buffer;
-  id<MTL4CommandQueue> queue;
-  id<MTLSharedEvent> event;
-  std::size_t tile_bytes;
-  std::size_t heap_tiles;
-  std::mutex mutex;
-  // Per buffer tile: heap index << 32 | heap tile, or kUnmapped.
-  std::vector<std::int64_t> mapping;
-  std::vector<SparseHeap> heaps;
-  std::uint64_t committed = 0;
-  std::size_t mapped = 0;
-
-  ~SparseState() {
-    for (const auto& heap : heaps) {
-      if (heap.heap != nil) heap_memory -= heap.tiles * tile_bytes;
-    }
-  }
-
+// Placement heaps every sparse buffer in the process maps tiles from, so a
+// partly used heap is shared instead of held per buffer.
+class HeapPool {
+ public:
   // A free heap tile, adding a heap when every one is full.
-  std::pair<std::uint32_t, std::uint32_t> take() {
-    for (std::size_t index = 0; index < heaps.size(); ++index) {
-      auto& heap = heaps[index];
+  std::pair<std::uint32_t, std::uint32_t> take(std::size_t tile_bytes) {
+    std::lock_guard lock(mutex_);
+    for (std::size_t index = 0; index < heaps_.size(); ++index) {
+      auto& heap = heaps_[index];
       if (heap.heap != nil && !heap.free.empty()) {
         auto tile = heap.free.back();
         heap.free.pop_back();
         return {static_cast<std::uint32_t>(index), tile};
       }
     }
+    auto tiles = kHeapBytes / tile_bytes;
     MTLHeapDescriptor* descriptor = [MTLHeapDescriptor new];
     descriptor.type = MTLHeapTypePlacement;
     descriptor.storageMode = MTLStorageModePrivate;
     descriptor.hazardTrackingMode = MTLHazardTrackingModeUntracked;
-    descriptor.size = heap_tiles * tile_bytes;
+    descriptor.size = tiles * tile_bytes;
     descriptor.maxCompatiblePlacementSparsePageSize = kPageSize;
     id<MTLHeap> heap = [device() newHeapWithDescriptor:descriptor];
     if (heap == nil) throw std::runtime_error("Metal could not allocate a placement heap");
-    heap_memory += heap_tiles * tile_bytes;
-    SparseHeap entry{heap, {}, heap_tiles};
-    entry.free.reserve(heap_tiles);
-    for (std::size_t tile = heap_tiles; tile > 1; --tile) {
+    heap_memory += tiles * tile_bytes;
+    SparseHeap entry{heap, {}, tiles};
+    entry.free.reserve(tiles);
+    for (std::size_t tile = tiles; tile > 1; --tile) {
       entry.free.push_back(static_cast<std::uint32_t>(tile - 1));
     }
-    auto slot = std::find_if(heaps.begin(), heaps.end(), [](const SparseHeap& h) { return h.heap == nil; });
-    auto index = static_cast<std::uint32_t>(slot - heaps.begin());
-    if (slot == heaps.end()) {
-      heaps.push_back(std::move(entry));
+    auto slot = std::find_if(
+        heaps_.begin(), heaps_.end(), [](const SparseHeap& heap) { return heap.heap == nil; });
+    auto index = static_cast<std::uint32_t>(slot - heaps_.begin());
+    if (slot == heaps_.end()) {
+      heaps_.push_back(std::move(entry));
     } else {
       *slot = std::move(entry);
     }
     return {index, 0};
+  }
+
+  // Returns tiles (heap index << 32 | heap tile) no buffer maps any longer,
+  // releasing heaps left with no mapped tile.
+  void give(const std::vector<std::int64_t>& tiles, std::size_t tile_bytes) {
+    std::lock_guard lock(mutex_);
+    for (auto entry : tiles) {
+      auto& heap = heaps_.at(static_cast<std::size_t>(entry >> 32));
+      heap.free.push_back(static_cast<std::uint32_t>(entry & 0xffffffff));
+      if (heap.free.size() == heap.tiles) {
+        heap_memory -= heap.tiles * tile_bytes;
+        heap = SparseHeap{nil, {}, 0};
+      }
+    }
+  }
+
+  id<MTLHeap> heap(std::uint32_t index) {
+    std::lock_guard lock(mutex_);
+    return heaps_.at(index).heap;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::vector<SparseHeap> heaps_;
+};
+
+HeapPool& pool() {
+  static HeapPool value;
+  return value;
+}
+
+}  // namespace
+
+struct SparseState {
+  id<MTLBuffer> buffer;
+  id<MTL4CommandQueue> queue;
+  id<MTLSharedEvent> event;
+  std::size_t tile_bytes;
+  std::mutex mutex;
+  // Per buffer tile: heap index << 32 | heap tile, or kUnmapped.
+  std::vector<std::int64_t> mapping;
+  std::uint64_t committed = 0;
+  std::size_t mapped = 0;
+
+  // The arrays over the buffer and the work using them are gone, so its
+  // tiles go back to the pool with it.
+  ~SparseState() {
+    std::vector<std::int64_t> tiles;
+    for (auto entry : mapping) {
+      if (entry != kUnmapped) tiles.push_back(entry);
+    }
+    pool().give(tiles, tile_bytes);
   }
 };
 
@@ -160,14 +205,13 @@ std::size_t sparse_tile_bytes() {
   return [device() sparseTileSizeInBytesForSparsePageSize:kPageSize];
 }
 
-std::unique_ptr<SparseBuffer> new_sparse_buffer(std::size_t bytes, std::size_t heap_bytes) {
+std::unique_ptr<SparseBuffer> new_sparse_buffer(std::size_t bytes) {
   if (!sparse_buffers_supported()) {
     throw std::runtime_error("this device does not support placement sparse buffers");
   }
   auto state = std::make_shared<SparseState>();
   state->tile_bytes = sparse_tile_bytes();
   auto length = round_up(std::max<std::size_t>(bytes, 1), state->tile_bytes);
-  state->heap_tiles = std::max<std::size_t>(round_up(heap_bytes, state->tile_bytes) / state->tile_bytes, 1);
   state->buffer = [device() newBufferWithLength:length
                                         options:MTLResourceStorageModePrivate |
                                                 MTLResourceHazardTrackingModeUntracked
@@ -215,7 +259,7 @@ void sparse_buffer_commit(
     check_range(state, starts[range], counts[range]);
     for (auto tile = starts[range]; tile < starts[range] + counts[range]; ++tile) {
       if (state.mapping[tile] != kUnmapped) continue;
-      auto [heap, heap_tile] = state.take();
+      auto [heap, heap_tile] = pool().take(state.tile_bytes);
       state.mapping[tile] = static_cast<std::int64_t>(heap) << 32 | heap_tile;
       ++state.mapped;
       if (!runs.empty() && runs.back().heap == heap &&
@@ -228,16 +272,19 @@ void sparse_buffer_commit(
     }
   }
   if (runs.empty()) return;
-  for (std::size_t heap = 0; heap < state.heaps.size(); ++heap) {
+  std::vector<std::uint32_t> heaps;
+  for (const auto& run : runs) heaps.push_back(run.heap);
+  std::sort(heaps.begin(), heaps.end());
+  heaps.erase(std::unique(heaps.begin(), heaps.end()), heaps.end());
+  for (auto heap : heaps) {
     std::vector<MTL4UpdateSparseBufferMappingOperation> operations;
     for (const auto& run : runs) {
       if (run.heap != heap) continue;
       operations.push_back({MTLSparseTextureMappingModeMap,
                             NSMakeRange(run.buffer_tile, run.count), run.heap_tile});
     }
-    if (operations.empty()) continue;
     [state.queue updateBufferMappings:state.buffer
-                                 heap:state.heaps[heap].heap
+                                 heap:pool().heap(heap)
                            operations:operations.data()
                                 count:operations.size()];
   }
@@ -274,14 +321,7 @@ void sparse_buffer_release(
                          operations:operations.data()
                               count:operations.size()];
   signal_and_wait(state);
-  for (auto entry : freed) {
-    auto& heap = state.heaps[static_cast<std::size_t>(entry >> 32)];
-    heap.free.push_back(static_cast<std::uint32_t>(entry & 0xffffffff));
-    if (heap.free.size() == heap.tiles) {
-      heap_memory -= heap.tiles * state.tile_bytes;
-      heap = SparseHeap{nil, {}, 0};
-    }
-  }
+  pool().give(freed, state.tile_bytes);
 }
 
 std::shared_ptr<Array> sparse_buffer_ready(
@@ -308,13 +348,6 @@ bool sparse_buffer_mapped(const SparseBuffer& buffer, std::size_t tile) {
 std::size_t sparse_buffer_mapped_bytes(const SparseBuffer& buffer) noexcept {
   std::lock_guard lock(buffer.state->mutex);
   return buffer.state->mapped * buffer.state->tile_bytes;
-}
-
-std::size_t sparse_buffer_heap_bytes(const SparseBuffer& buffer) noexcept {
-  std::lock_guard lock(buffer.state->mutex);
-  std::size_t tiles = 0;
-  for (const auto& heap : buffer.state->heaps) tiles += heap.heap == nil ? 0 : heap.tiles;
-  return tiles * buffer.state->tile_bytes;
 }
 
 std::size_t sparse_heap_memory() noexcept {

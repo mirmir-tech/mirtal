@@ -11,7 +11,7 @@ pub mod ffi {
 
         fn sparse_buffers_supported() -> bool;
         fn sparse_tile_bytes() -> Result<usize>;
-        fn new_sparse_buffer(bytes: usize, heap_bytes: usize) -> Result<UniquePtr<SparseBuffer>>;
+        fn new_sparse_buffer(bytes: usize) -> Result<UniquePtr<SparseBuffer>>;
         fn sparse_buffer_array(
             buffer: &SparseBuffer,
             shape: &[i32],
@@ -34,7 +34,6 @@ pub mod ffi {
         ) -> Result<SharedPtr<Array>>;
         fn sparse_buffer_mapped(buffer: &SparseBuffer, tile: usize) -> Result<bool>;
         fn sparse_buffer_mapped_bytes(buffer: &SparseBuffer) -> usize;
-        fn sparse_buffer_heap_bytes(buffer: &SparseBuffer) -> usize;
         fn sparse_buffer_tiles(buffer: &SparseBuffer) -> usize;
         fn sparse_heap_memory() -> usize;
     }

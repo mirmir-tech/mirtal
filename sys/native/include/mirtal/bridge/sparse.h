@@ -11,7 +11,7 @@
 namespace mirtal {
 
 // A Metal placement sparse buffer: its whole length is virtual address space,
-// and memory comes tile by tile from placement heaps the buffer owns. The
+// and memory comes tile by tile from placement heaps the process shares. The
 // buffer never moves, so arrays over it stay valid while tiles are mapped
 // and unmapped.
 struct SparseState;
@@ -26,8 +26,8 @@ bool sparse_buffers_supported() noexcept;
 std::size_t sparse_tile_bytes();
 
 // A sparse buffer of `bytes` (rounded up to whole tiles) taking memory from
-// heaps of `heap_bytes` each (rounded up to whole tiles).
-std::unique_ptr<SparseBuffer> new_sparse_buffer(std::size_t bytes, std::size_t heap_bytes);
+// placement heaps the process shares.
+std::unique_ptr<SparseBuffer> new_sparse_buffer(std::size_t bytes);
 
 // The buffer's whole length as an array of `shape` and `dtype`, without a
 // copy. The array keeps the buffer alive.
@@ -64,10 +64,7 @@ bool sparse_buffer_mapped(const SparseBuffer& buffer, std::size_t tile);
 // Bytes of tiles currently mapped.
 std::size_t sparse_buffer_mapped_bytes(const SparseBuffer& buffer) noexcept;
 
-// Bytes of heaps the buffer holds, mapped or free.
-std::size_t sparse_buffer_heap_bytes(const SparseBuffer& buffer) noexcept;
-
-// Bytes of placement heaps every sparse buffer in the process holds.
+// Bytes of the placement heaps sparse buffers share, mapped or free.
 std::size_t sparse_heap_memory() noexcept;
 
 // The buffer's length in tiles.
