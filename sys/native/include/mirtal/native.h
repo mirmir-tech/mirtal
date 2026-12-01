@@ -25,6 +25,10 @@ struct Stream {
   std::uint64_t id;
 };
 
+// `value`, evaluated, in storage the host can read: a copy when it lies in
+// GPU-private storage (a placement sparse buffer), else `value` itself.
+mx::array host_readable(mx::array value, const mx::Stream& stream);
+
 std::vector<mx::array> call_compiled_native(
     std::size_t address,
     const std::vector<mx::array>& inputs);
