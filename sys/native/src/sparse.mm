@@ -35,56 +35,6 @@ void charge_limits(std::size_t bytes, bool taken) {
   mx::set_cache_limit(shift(cache));
 }
 
-id<MTLDevice> device();
-
-// Sparse buffers and their heaps kept resident for the queues that use them:
-// a resource outside every residency set is made resident again by each
-// command buffer that binds it.
-class Residency {
- public:
-  void add(id<MTLAllocation> allocation) {
-    std::lock_guard lock(mutex_);
-    [set() addAllocation:allocation];
-    [set() commit];
-  }
-
-  void remove(id<MTLAllocation> allocation) {
-    std::lock_guard lock(mutex_);
-    [set() removeAllocation:allocation];
-    [set() commit];
-  }
-
-  // Attaches the set to `queue` once.
-  void attach(id<MTLCommandQueue> queue) {
-    std::lock_guard lock(mutex_);
-    for (id<MTLCommandQueue> attached : queues_) {
-      if (attached == queue) return;
-    }
-    [queue addResidencySet:set()];
-    queues_.push_back(queue);
-  }
-
- private:
-  id<MTLResidencySet> set() {
-    if (set_ == nil) {
-      MTLResidencySetDescriptor* descriptor = [MTLResidencySetDescriptor new];
-      descriptor.label = @"mirtal sparse buffers";
-      NSError* error = nil;
-      set_ = [device() newResidencySetWithDescriptor:descriptor error:&error];
-      if (set_ == nil) throw std::runtime_error("Metal could not create a residency set");
-    }
-    return set_;
-  }
-
-  std::mutex mutex_;
-  id<MTLResidencySet> set_ = nil;
-  std::vector<id<MTLCommandQueue>> queues_;
-};
-
-Residency& residency() {
-  static Residency value;
-  return value;
-}
 
 id<MTLDevice> device() {
   static id<MTLDevice> value = MTLCreateSystemDefaultDevice();
@@ -136,7 +86,6 @@ class HeapPool {
     if (heap == nil) throw std::runtime_error("Metal could not allocate a placement heap");
     heap_memory += tiles * tile_bytes;
     charge_limits(tiles * tile_bytes, true);
-    residency().add(heap);
     SparseHeap entry{heap, {}, tiles};
     entry.free.reserve(tiles);
     for (std::size_t tile = tiles; tile > 1; --tile) {
@@ -163,7 +112,6 @@ class HeapPool {
       if (heap.free.size() == heap.tiles) {
         heap_memory -= heap.tiles * tile_bytes;
         charge_limits(heap.tiles * tile_bytes, false);
-        residency().remove(heap.heap);
         heap = SparseHeap{nil, {}, 0};
       }
     }
@@ -200,12 +148,15 @@ struct SparseState {
   // The arrays over the buffer and the work using them are gone, so its
   // tiles go back to the pool with it.
   ~SparseState() {
-    residency().remove(buffer);
     std::vector<std::int64_t> tiles;
     for (auto entry : mapping) {
       if (entry != kUnmapped) tiles.push_back(entry);
     }
-    pool().give(tiles, tile_bytes);
+    try {
+      pool().give(tiles, tile_bytes);
+    } catch (...) {
+      // A destructor must not throw; the heaps stay held until exit.
+    }
   }
 };
 
@@ -245,10 +196,9 @@ class SparseReady final : public mx::Primitive {
   void eval_gpu(const std::vector<mx::array>& inputs, std::vector<mx::array>& outputs) override {
     outputs[0].copy_shared_buffer(inputs[0]);
     auto& encoder = mx::metal::get_command_encoder(stream());
-    id<MTLCommandBuffer> buffer = (__bridge id<MTLCommandBuffer>)encoder.get_command_buffer();
-    residency().attach(buffer.commandQueue);
     if (value_ == 0) return;
     encoder.end_encoding();
+    id<MTLCommandBuffer> buffer = (__bridge id<MTLCommandBuffer>)encoder.get_command_buffer();
     [buffer encodeWaitForEvent:event_ value:value_];
   }
 
@@ -292,7 +242,6 @@ std::unique_ptr<SparseBuffer> new_sparse_buffer(std::size_t bytes) {
     throw std::runtime_error("Metal could not create the sparse mapping queue");
   }
   state->mapping.assign(length / state->tile_bytes, kUnmapped);
-  residency().add(state->buffer);
   return std::make_unique<SparseBuffer>(SparseBuffer{std::move(state)});
 }
 
