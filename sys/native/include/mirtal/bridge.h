@@ -80,6 +80,7 @@ void clear_memory_cache();
 bool configure_recommended_wired_limit();
 std::size_t active_memory();
 std::size_t cache_memory();
+std::size_t set_cache_limit(std::size_t bytes);
 std::size_t peak_memory();
 std::size_t memory_limit();
 std::size_t recommended_memory();

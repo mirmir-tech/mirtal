@@ -23,16 +23,15 @@ constexpr std::uint64_t kWaitMilliseconds = 60'000;
 // Bytes of placement heaps every sparse buffer in the process holds.
 std::atomic<std::size_t> heap_memory{0};
 
-// MLX's memory and cache limits assume every byte is its own: a heap taken
-// for sparse buffers lowers both by its size, and a released one raises them
-// back, so MLX's cache never grows into the heaps' memory.
+// MLX's memory limit assumes every byte is its own: a heap taken for sparse
+// buffers lowers it by its size, and a released one raises it back. The
+// cache limit is the caller's (`memory::set_cache_limit`): MLX's default
+// lets its cache grow into the memory heaps need.
 void charge_limits(std::size_t bytes, bool taken) {
   auto shift = [&](std::size_t limit) {
     return taken ? (limit > bytes ? limit - bytes : 0) : limit + bytes;
   };
   mx::set_memory_limit(shift(mx::get_memory_limit()));
-  auto cache = mx::set_cache_limit(0);
-  mx::set_cache_limit(shift(cache));
 }
 
 
