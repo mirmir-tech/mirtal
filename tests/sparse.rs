@@ -37,7 +37,10 @@ fn maps_writes_and_releases_tiles_of_a_sparse_buffer() -> Result<()> {
     let whole = buffer.ready(&whole, &stream)?;
     let (start, stop) = (tiles.start * per_tile, tiles.end * per_tile);
     let target = stream.graph().slice(&whole, &[start], &[stop])?;
-    let values = (0_u16..)
+    // Values repeat every 4096 elements, so they stay exact in f32 whatever
+    // the tile size.
+    let values = (0_u16..4096)
+        .cycle()
         .take(stop - start)
         .map(|index| f32::from(index) * 0.5)
         .collect::<Vec<_>>();

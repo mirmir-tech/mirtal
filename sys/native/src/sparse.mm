@@ -16,7 +16,10 @@
 namespace mirtal {
 namespace {
 
-constexpr MTLSparsePageSize kPageSize = MTLSparsePageSize64;
+// 256 KiB tiles: with 64 KiB ones the GPU read K/V scattered over placement
+// heaps measurably slower (Qwen3-8B Q4_K_M, 16k tokens, five requests: prefill
+// 19% below arrays MLX allocated); 256 KiB ones match them.
+constexpr MTLSparsePageSize kPageSize = MTLSparsePageSize256;
 constexpr std::int64_t kUnmapped = -1;
 constexpr std::uint64_t kWaitMilliseconds = 60'000;
 
