@@ -49,6 +49,9 @@ id<MTLDevice> device() {
 }
 
 std::size_t round_up(std::size_t value, std::size_t step) {
+  if (step == 0 || value > std::numeric_limits<std::size_t>::max() - (step - 1)) {
+    throw std::runtime_error("sparse buffer size overflows size_t");
+  }
   return (value + step - 1) / step * step;
 }
 
@@ -333,6 +336,12 @@ void sparse_buffer_commit(
       for (const auto& run : runs) heaps.push_back(run.heap);
       std::sort(heaps.begin(), heaps.end());
       heaps.erase(std::unique(heaps.begin(), heaps.end()), heaps.end());
+      // Pre-build every per-heap batch before submitting any Metal update so
+      // an allocation failure cannot leave earlier heaps mapped while rolling
+      // back their tiles to the shared pool.
+      std::vector<std::pair<id<MTLHeap>, std::vector<MTL4UpdateSparseBufferMappingOperation>>>
+          batches;
+      batches.reserve(heaps.size());
       for (auto heap : heaps) {
         std::vector<MTL4UpdateSparseBufferMappingOperation> operations;
         for (const auto& run : runs) {
@@ -340,8 +349,11 @@ void sparse_buffer_commit(
           operations.push_back({MTLSparseTextureMappingModeMap,
                                 NSMakeRange(run.buffer_tile, run.count), run.heap_tile});
         }
+        batches.emplace_back(pool().heap(heap), std::move(operations));
+      }
+      for (const auto& [heap, operations] : batches) {
         [state.queue updateBufferMappings:state.buffer
-                                     heap:pool().heap(heap)
+                                     heap:heap
                                operations:operations.data()
                                     count:operations.size()];
       }
