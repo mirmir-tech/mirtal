@@ -1,6 +1,7 @@
 use std::{
     env,
     error::Error,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -109,7 +110,7 @@ fn require(path: &Path) -> Result<(), Box<dyn Error>> {
 const MINIMUM_MLX: (u32, u32, u32) = (0, 32, 4);
 
 fn require_version(header: &Path) -> Result<(), Box<dyn Error>> {
-    let text = std::fs::read_to_string(header)?;
+    let text = fs::read_to_string(header)?;
     let component = |name: &str| -> Result<u32, Box<dyn Error>> {
         let prefix = format!("#define MLX_VERSION_{name} ");
         let value = text
