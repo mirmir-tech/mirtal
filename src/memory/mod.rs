@@ -21,11 +21,13 @@ pub struct MemoryStats {
 
 /// Reads a consistent snapshot of the process-wide MLX allocator counters.
 pub fn stats() -> Result<MemoryStats> {
+    let sparse = mirtal_sys::sparse::ffi::sparse_heap_memory();
+    let active = mirtal_sys::ffi::active_memory()?.saturating_add(sparse);
     Ok(MemoryStats {
-        active: mirtal_sys::ffi::active_memory()? + mirtal_sys::sparse::ffi::sparse_heap_memory(),
+        active,
         cached: mirtal_sys::ffi::cache_memory()?,
-        peak: mirtal_sys::ffi::peak_memory()?,
-        limit: mirtal_sys::ffi::memory_limit()? + mirtal_sys::sparse::ffi::sparse_heap_memory(),
+        peak: mirtal_sys::ffi::peak_memory()?.max(active),
+        limit: mirtal_sys::ffi::memory_limit()?.saturating_add(sparse),
         recommended: mirtal_sys::ffi::recommended_memory()?,
     })
 }

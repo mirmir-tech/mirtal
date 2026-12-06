@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -56,7 +57,10 @@ void copy(const Array& array, const Stream& stream, rust::Slice<T> output, mx::D
 
 mx::array host_readable(mx::array value, const mx::Stream& stream) {
   mx::eval(value);
-  if (value.buffer().raw_ptr() != nullptr) return value;
+  if (value.size() == 0 || value.buffer().raw_ptr() != nullptr) return value;
+  if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    throw std::runtime_error("sparse array exceeds host copy element limit");
+  }
   // Copy and contiguous share a contiguous input's buffer; a gather always
   // writes its own.
   auto size = static_cast<int>(value.size());

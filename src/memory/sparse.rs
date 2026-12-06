@@ -2,11 +2,18 @@
 //! memory is mapped tile by tile. Arrays over the buffer never move, so a
 //! store can grow into it and give memory back without copying.
 
-use std::ops::Range;
+use std::{
+    fmt::{Debug, Formatter, Result as FmtResult},
+    ops::Range,
+    pin::Pin,
+};
 
 use mirtal_sys::sparse::ffi;
 
-use crate::{Array, DType, Result, Stream};
+use crate::{Array, DType, Error, Result, Stream};
+
+const SPARSE_BUFFER_LABEL: &str = "sparse buffer";
+const SPARSE_BUFFER_READY_LABEL: &str = "sparse buffer ready";
 
 /// A placement sparse buffer. Its mapped tiles come from placement heaps the
 /// process shares; their bytes count as active memory in [`super::stats`].
@@ -15,8 +22,8 @@ pub struct SparseBuffer {
     tile_bytes: usize,
 }
 
-impl std::fmt::Debug for SparseBuffer {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for SparseBuffer {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter
             .debug_struct("SparseBuffer")
             .field("tiles", &self.tiles())
@@ -57,7 +64,7 @@ impl SparseBuffer {
     pub fn array(&self, shape: &[i32], dtype: DType) -> Result<Array> {
         Array::from_raw(
             ffi::sparse_buffer_array(self.native()?, shape, dtype.into())?,
-            "sparse buffer",
+            SPARSE_BUFFER_LABEL,
         )
     }
 
@@ -80,7 +87,7 @@ impl SparseBuffer {
     pub fn ready(&self, array: &Array, stream: &Stream) -> Result<Array> {
         Array::from_raw(
             ffi::sparse_buffer_ready(self.native()?, array.native()?, stream.native()?)?,
-            "sparse buffer ready",
+            SPARSE_BUFFER_READY_LABEL,
         )
     }
 
@@ -96,11 +103,11 @@ impl SparseBuffer {
     }
 
     fn native(&self) -> Result<&ffi::SparseBuffer> {
-        self.raw.as_ref().ok_or(crate::Error::NullHandle("sparse buffer"))
+        self.raw.as_ref().ok_or(Error::NullHandle(SPARSE_BUFFER_LABEL))
     }
 
-    fn native_mut(&mut self) -> Result<std::pin::Pin<&mut ffi::SparseBuffer>> {
-        self.raw.as_mut().ok_or(crate::Error::NullHandle("sparse buffer"))
+    fn native_mut(&mut self) -> Result<Pin<&mut ffi::SparseBuffer>> {
+        self.raw.as_mut().ok_or(Error::NullHandle(SPARSE_BUFFER_LABEL))
     }
 }
 
