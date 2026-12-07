@@ -119,7 +119,6 @@ bool configure_recommended_wired_limit() {
 }
 std::size_t active_memory() { return mx::get_active_memory(); }
 std::size_t cache_memory() { return mx::get_cache_memory(); }
-std::size_t set_cache_limit(std::size_t bytes) { return mx::set_cache_limit(bytes); }
 std::size_t peak_memory() { return mx::get_peak_memory(); }
 std::size_t memory_limit() { return mx::get_memory_limit(); }
 std::size_t recommended_memory() { return recommended_working_set(); }

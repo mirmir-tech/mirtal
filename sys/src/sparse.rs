@@ -8,6 +8,7 @@ pub mod ffi {
         type DType = crate::ffi::DType;
         type Stream = crate::ffi::Stream;
         type SparseBuffer;
+        type SparseReleaseProbe;
 
         fn sparse_buffers_supported() -> bool;
         fn sparse_tile_bytes() -> Result<usize>;
@@ -36,6 +37,15 @@ pub mod ffi {
         fn sparse_buffer_mapped_bytes(buffer: &SparseBuffer) -> usize;
         fn sparse_buffer_tiles(buffer: &SparseBuffer) -> usize;
         fn sparse_heap_memory() -> usize;
+        fn new_sparse_release_probe() -> UniquePtr<SparseReleaseProbe>;
+        fn sparse_release_probe_add(
+            probe: Pin<&mut SparseReleaseProbe>,
+            buffer: &SparseBuffer,
+            starts: &[usize],
+            counts: &[usize],
+        ) -> Result<()>;
+        fn sparse_release_probe_frees_heap(probe: &SparseReleaseProbe) -> bool;
+        fn sparse_cache_limit_bounded() -> bool;
     }
 }
 

@@ -43,7 +43,6 @@ pub mod ffi {
         fn configure_recommended_wired_limit() -> Result<bool>;
         fn active_memory() -> Result<usize>;
         fn cache_memory() -> Result<usize>;
-        fn set_cache_limit(bytes: usize) -> Result<usize>;
         fn peak_memory() -> Result<usize>;
         fn memory_limit() -> Result<usize>;
         fn recommended_memory() -> Result<usize>;

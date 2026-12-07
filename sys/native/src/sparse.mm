@@ -1,5 +1,6 @@
 #include "mirtal/bridge/sparse.h"
 
+#include "mirtal/bridge.h"
 #include "mlx/backend/metal/device.h"
 #include "mlx/primitives.h"
 
@@ -9,8 +10,10 @@
 #include <atomic>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -61,6 +64,10 @@ namespace {
 
 // Bytes of each placement heap the shared pool allocates.
 constexpr std::size_t kHeapBytes = 64 << 20;
+// While placement sparse heaps exist, bound MLX's allocator cache to this
+// fraction of recommended working-set memory so MLX returns freed buffers to
+// the OS promptly instead of competing with sparse heaps.
+constexpr std::size_t kSparseCacheDivisor = 16;
 
 // One placement heap and its tiles not mapped anywhere.
 struct SparseHeap {
@@ -111,6 +118,9 @@ class HeapPool {
       } else {
         *slot = std::move(entry);
       }
+      if (++active_heaps_ == 1) {
+        tighten_cache_limit();
+      }
       return {index, 0};
     }
   }
@@ -128,9 +138,31 @@ class HeapPool {
           heap_memory -= heap.tiles * tile_bytes;
           charge_limit_give(heap.charged_limit);
           heap = SparseHeap{nil, {}, 0, 0};
+          if (active_heaps_ > 0 && --active_heaps_ == 0) {
+            restore_cache_limit();
+          }
         }
       }
     }
+  }
+
+  // Whether returning `counts[heap]` tiles per heap would empty at least one
+  // active placement heap.
+  bool would_release_heap(const std::unordered_map<std::uint32_t, std::size_t>& counts) {
+    std::lock_guard lock(mutex_);
+    for (const auto& [index, count] : counts) {
+      if (count == 0 || index >= heaps_.size()) continue;
+      const auto& heap = heaps_[index];
+      if (heap.heap != nil && heap.free.size() + count >= heap.tiles) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool cache_limit_bounded() {
+    std::lock_guard lock(mutex_);
+    return saved_cache_limit_.has_value();
   }
 
   id<MTLHeap> heap(std::uint32_t index) {
@@ -139,8 +171,27 @@ class HeapPool {
   }
 
  private:
+  void tighten_cache_limit() {
+    auto recommended = recommended_memory();
+    if (recommended == 0) return;
+    auto bound = recommended / kSparseCacheDivisor;
+    auto previous = mx::set_cache_limit(bound);
+    if (previous < bound) {
+      mx::set_cache_limit(previous);
+    }
+    saved_cache_limit_ = previous;
+  }
+
+  void restore_cache_limit() {
+    if (!saved_cache_limit_.has_value()) return;
+    mx::set_cache_limit(*saved_cache_limit_);
+    saved_cache_limit_.reset();
+  }
+
   std::mutex mutex_;
   std::vector<SparseHeap> heaps_;
+  std::size_t active_heaps_ = 0;
+  std::optional<std::size_t> saved_cache_limit_;
 };
 
 HeapPool& pool() {
@@ -441,6 +492,39 @@ std::size_t sparse_heap_memory() noexcept {
 
 std::size_t sparse_buffer_tiles(const SparseBuffer& buffer) noexcept {
   return buffer.state->mapping.size();
+}
+
+std::unique_ptr<SparseReleaseProbe> new_sparse_release_probe() {
+  return std::make_unique<SparseReleaseProbe>();
+}
+
+void sparse_release_probe_add(
+    SparseReleaseProbe& probe,
+    const SparseBuffer& buffer,
+    rust::Slice<const std::size_t> starts,
+    rust::Slice<const std::size_t> counts) {
+  if (starts.size() != counts.size()) throw std::runtime_error("sparse ranges differ in length");
+  auto& state = *buffer.state;
+  std::lock_guard lock(state.mutex);
+  for (std::size_t range = 0; range < starts.size(); ++range) {
+    check_range(state, starts[range], counts[range]);
+  }
+  for (std::size_t range = 0; range < starts.size(); ++range) {
+    for (auto tile = starts[range]; tile < starts[range] + counts[range]; ++tile) {
+      auto entry = state.mapping[tile];
+      if (entry == kUnmapped) continue;
+      auto heap = static_cast<std::uint32_t>(static_cast<std::uint64_t>(entry) >> 32);
+      ++probe.counts[heap];
+    }
+  }
+}
+
+bool sparse_release_probe_frees_heap(const SparseReleaseProbe& probe) noexcept {
+  return pool().would_release_heap(probe.counts);
+}
+
+bool sparse_cache_limit_bounded() noexcept {
+  return pool().cache_limit_bounded();
 }
 
 }  // namespace mirtal

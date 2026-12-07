@@ -39,12 +39,6 @@ pub fn configure_recommended_wired_limit() -> Result<bool> {
     Ok(mirtal_sys::ffi::configure_recommended_wired_limit()?)
 }
 
-/// Bounds the process-wide MLX allocator cache to `bytes`, returning the
-/// previous bound. Freed buffers past it return to the system at once.
-pub fn set_cache_limit(bytes: usize) -> Result<usize> {
-    Ok(mirtal_sys::ffi::set_cache_limit(bytes)?)
-}
-
 /// Releases reusable allocations held by the process-wide MLX cache.
 pub fn clear_cache() -> Result<()> {
     Ok(mirtal_sys::ffi::clear_memory_cache()?)
@@ -53,4 +47,4 @@ pub fn clear_cache() -> Result<()> {
 mod allocation;
 mod sparse;
 pub use allocation::Allocation;
-pub use sparse::SparseBuffer;
+pub use sparse::{SparseBuffer, SparseReleaseProbe};

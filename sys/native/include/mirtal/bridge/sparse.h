@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <unordered_map>
 
 namespace mirtal {
 
@@ -69,5 +70,19 @@ std::size_t sparse_heap_memory() noexcept;
 
 // The buffer's length in tiles.
 std::size_t sparse_buffer_tiles(const SparseBuffer& buffer) noexcept;
+
+// Accumulates candidate tile releases across sparse buffers to test whether
+// unmapping them would empty at least one shared placement heap.
+struct SparseReleaseProbe {
+  std::unordered_map<std::uint32_t, std::size_t> counts;
+};
+std::unique_ptr<SparseReleaseProbe> new_sparse_release_probe();
+void sparse_release_probe_add(
+    SparseReleaseProbe& probe,
+    const SparseBuffer& buffer,
+    rust::Slice<const std::size_t> starts,
+    rust::Slice<const std::size_t> counts);
+bool sparse_release_probe_frees_heap(const SparseReleaseProbe& probe) noexcept;
+bool sparse_cache_limit_bounded() noexcept;
 
 }  // namespace mirtal

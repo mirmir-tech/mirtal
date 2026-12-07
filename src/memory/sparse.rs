@@ -14,6 +14,7 @@ use crate::{Array, DType, Error, Result, Stream};
 
 const SPARSE_BUFFER_LABEL: &str = "sparse buffer";
 const SPARSE_BUFFER_READY_LABEL: &str = "sparse buffer ready";
+const SPARSE_RELEASE_PROBE_LABEL: &str = "sparse release probe";
 
 /// A placement sparse buffer. Its mapped tiles come from placement heaps the
 /// process shares; their bytes count as active memory in [`super::stats`].
@@ -117,4 +118,81 @@ fn split(ranges: &[Range<usize>]) -> (Vec<usize>, Vec<usize>) {
         .filter(|range| !range.is_empty())
         .map(|range| (range.start, range.len()))
         .unzip()
+}
+
+/// Evaluates whether releasing candidate tile ranges across one or more
+/// [`SparseBuffer`]s would empty at least one shared placement heap.
+pub struct SparseReleaseProbe {
+    raw: cxx::UniquePtr<ffi::SparseReleaseProbe>,
+}
+
+impl Default for SparseReleaseProbe {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SparseReleaseProbe {
+    /// Creates an empty heap-release probe.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { raw: ffi::new_sparse_release_probe() }
+    }
+
+    /// Adds disjoint candidate tile ranges from `buffer` to the probe.
+    pub fn add(&mut self, buffer: &SparseBuffer, ranges: &[Range<usize>]) -> Result<()> {
+        let (starts, counts) = split(ranges);
+        if starts.is_empty() {
+            return Ok(());
+        }
+        let probe = self.raw.as_mut().ok_or(Error::NullHandle(SPARSE_RELEASE_PROBE_LABEL))?;
+        Ok(ffi::sparse_release_probe_add(probe, buffer.native()?, &starts, &counts)?)
+    }
+
+    /// Whether unmapping the added ranges would return at least one placement
+    /// heap to the OS.
+    #[must_use]
+    pub fn frees_heap(&self) -> bool {
+        self.raw.as_ref().is_some_and(ffi::sparse_release_probe_frees_heap)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::slice;
+
+    use super::{SparseBuffer, SparseReleaseProbe, ffi};
+    use crate::Result;
+
+    const TEST_BUFFER_BYTES: usize = 8 << 20;
+
+    #[test]
+    fn sparse_heaps_bound_cache_limit_and_probe_detects_full_heap_release() -> Result<()> {
+        if !SparseBuffer::supported() {
+            return Ok(());
+        }
+        let mut first = SparseBuffer::new(TEST_BUFFER_BYTES)?;
+        let mut second = SparseBuffer::new(TEST_BUFFER_BYTES)?;
+        let tile = 0..1;
+        assert!(!ffi::sparse_cache_limit_bounded());
+
+        first.commit(slice::from_ref(&tile))?;
+        second.commit(slice::from_ref(&tile))?;
+        assert!(ffi::sparse_cache_limit_bounded());
+
+        let mut partial = SparseReleaseProbe::new();
+        partial.add(&first, slice::from_ref(&tile))?;
+        assert!(!partial.frees_heap());
+
+        let mut full = SparseReleaseProbe::new();
+        full.add(&first, slice::from_ref(&tile))?;
+        full.add(&second, slice::from_ref(&tile))?;
+        assert!(full.frees_heap());
+
+        first.release(slice::from_ref(&tile))?;
+        assert!(ffi::sparse_cache_limit_bounded());
+        second.release(slice::from_ref(&tile))?;
+        assert!(!ffi::sparse_cache_limit_bounded());
+        Ok(())
+    }
 }
