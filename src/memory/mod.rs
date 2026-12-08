@@ -5,13 +5,15 @@ use crate::Result;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// A snapshot of MLX allocator statistics, in bytes.
 pub struct MemoryStats {
-    /// Bytes currently held by live arrays.
+    /// Bytes currently held by live arrays, including the heaps mapped into
+    /// placement sparse buffers.
     pub active: usize,
     /// Bytes retained in the allocator cache.
     pub cached: usize,
     /// Peak active allocation in bytes.
     pub peak: usize,
-    /// Current process memory limit in bytes.
+    /// Current process memory limit in bytes, including the heaps mapped into
+    /// placement sparse buffers (MLX's own limit excludes them).
     pub limit: usize,
     /// Platform-recommended working-set limit in bytes.
     pub recommended: usize,
@@ -19,11 +21,13 @@ pub struct MemoryStats {
 
 /// Reads a consistent snapshot of the process-wide MLX allocator counters.
 pub fn stats() -> Result<MemoryStats> {
+    let sparse = mirtal_sys::sparse::ffi::sparse_heap_memory();
+    let active = mirtal_sys::ffi::active_memory()?.saturating_add(sparse);
     Ok(MemoryStats {
-        active: mirtal_sys::ffi::active_memory()?,
+        active,
         cached: mirtal_sys::ffi::cache_memory()?,
-        peak: mirtal_sys::ffi::peak_memory()?,
-        limit: mirtal_sys::ffi::memory_limit()?,
+        peak: mirtal_sys::ffi::peak_memory()?.max(active),
+        limit: mirtal_sys::ffi::memory_limit()?.saturating_add(sparse),
         recommended: mirtal_sys::ffi::recommended_memory()?,
     })
 }
@@ -41,4 +45,6 @@ pub fn clear_cache() -> Result<()> {
 }
 
 mod allocation;
+mod sparse;
 pub use allocation::Allocation;
+pub use sparse::{SparseBuffer, SparseReleaseProbe};

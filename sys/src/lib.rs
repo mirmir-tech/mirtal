@@ -199,6 +199,7 @@ pub mod io;
 pub mod memory;
 pub mod ops;
 pub mod read;
+pub mod sparse;
 mod traits;
 
 pub(crate) use callback::invoke_graph;

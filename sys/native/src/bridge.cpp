@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -37,21 +38,40 @@ void copy(const Array& array, const Stream& stream, rust::Slice<T> output, mx::D
   if (array.value.size() != output.size()) {
     throw std::runtime_error("array output length does not match");
   }
+  auto value = host_readable(array.value, stream.value);
   if (
-      array.value.dtype() == target &&
-      array.value.flags().row_contiguous &&
-      array.value.offset() == 0 &&
-      array.value.data_size() == array.value.size()) {
-    mx::eval(array.value);
-    std::copy_n(array.value.data<T>(), output.size(), output.data());
+      value.dtype() == target &&
+      value.flags().row_contiguous &&
+      value.offset() == 0 &&
+      value.data_size() == value.size()) {
+    std::copy_n(value.data<T>(), output.size(), output.data());
     return;
   }
-  auto converted = mx::astype(array.value, target, stream.value);
+  auto converted = mx::astype(value, target, stream.value);
   auto evaluated = mx::contiguous(converted, false, stream.value);
   evaluated.eval();
   std::copy_n(evaluated.data<T>(), output.size(), output.data());
 }
 
+}  // namespace
+
+mx::array host_readable(mx::array value, const mx::Stream& stream) {
+  mx::eval(value);
+  if (value.size() == 0 || value.buffer().raw_ptr() != nullptr) return value;
+  if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    throw std::runtime_error("sparse array exceeds host copy element limit");
+  }
+  // Copy and contiguous share a contiguous input's buffer; a gather always
+  // writes its own.
+  auto size = static_cast<int>(value.size());
+  auto flat = mx::reshape(value, {size}, stream);
+  auto indices = mx::arange(0, size, mx::int32, stream);
+  auto copied = mx::reshape(mx::take(flat, indices, 0, stream), value.shape(), stream);
+  copied.eval();
+  return copied;
+}
+
+namespace {
 std::shared_ptr<Array> wrap(mx::array value) {
   return std::make_shared<Array>(std::move(value));
 }
@@ -159,9 +179,7 @@ std::uint32_t item_u32(const Array& input, const Stream& stream) {
   if (input.value.dtype() != mx::uint32 || input.value.size() != 1) {
     throw std::runtime_error("expected a single uint32 MLX array value");
   }
-  static_cast<void>(stream);
-  mx::eval(input.value);
-  return input.value.data<std::uint32_t>()[0];
+  return host_readable(input.value, stream.value).data<std::uint32_t>()[0];
 }
 
 std::shared_ptr<Array> add(const Array& left, const Array& right, const Stream& stream) {

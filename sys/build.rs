@@ -1,6 +1,7 @@
 use std::{
     env,
     error::Error,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -32,6 +33,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=native/src/read.cpp");
     println!("cargo:rerun-if-changed=native/src/rope.cpp");
     println!("cargo:rerun-if-changed=native/src/memory.cpp");
+    println!("cargo:rerun-if-changed=native/src/sparse.mm");
+    println!("cargo:rerun-if-changed=native/include/mirtal/bridge/sparse.h");
     let prefix = mlx_prefix()?;
     let include = prefix.join("include");
     let library = prefix.join("lib");
@@ -50,6 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "src/aliasing.rs",
         "src/read.rs",
         "src/quantized.rs",
+        "src/sparse.rs",
     ])
     .file("native/src/bridge.cpp")
     .file("native/src/attention.cpp")
@@ -64,6 +68,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     .file("native/src/quantized.cpp")
     .file("native/src/read.cpp")
     .file("native/src/rope.cpp")
+    .file("native/src/sparse.mm")
+    .flag("-fobjc-arc")
     .include("native/include")
     .include(&include)
     .include(include.join("metal_cpp"))
@@ -104,7 +110,7 @@ fn require(path: &Path) -> Result<(), Box<dyn Error>> {
 const MINIMUM_MLX: (u32, u32, u32) = (0, 32, 4);
 
 fn require_version(header: &Path) -> Result<(), Box<dyn Error>> {
-    let text = std::fs::read_to_string(header)?;
+    let text = fs::read_to_string(header)?;
     let component = |name: &str| -> Result<u32, Box<dyn Error>> {
         let prefix = format!("#define MLX_VERSION_{name} ");
         let value = text
